@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import * as L from './logic.js';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.0';
 const VISC = ['0W-20', '5W-30', '10W-40', '50', '60'];
 const OIL_TYPES = ['全合成', '部分合成', '鉱物油'];
 const STATUS = { active: '稼働中', stored: '保管中', restore: 'レストア中' };
@@ -551,7 +551,7 @@ function recordRows(vehicleFilter, typeFilter, limit = 300) {
     if (type === 'oil') return item(`#/oil/${r.id}`, r.vehicleId, 'オイル', '', `${r.viscosity || '粘度未入力'} ${r.type || ''} ${r.qty ? fmt1(r.qty) + ' L' : ''}`, meta([slash(r.date), odo, r.filter ? 'フィルター交換' : '']), '');
     if (type === 'maint') return item(`#/maint/${r.id}`, r.vehicleId, '整備', '', r.title, meta([slash(r.date), odo, r.cost ? `${fmt(r.cost)} 円` : '']), '');
     const t = r.at ? new Date(r.at) : null;
-    return item('', r.vehicleId, '始動', '', 'エンジン始動', meta([slash(r.date), t ? `${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}` : '']), '', r.id);
+    return item('', r.vehicleId, '始動', '', r.manual ? 'エンジン始動（手入力）' : 'エンジン始動', meta([slash(r.date), t ? `${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}` : '']), '', r.id);
   });
 }
 function item(href, vehicleId, typeLabel, cls, title, detail, right, startId) {
@@ -743,6 +743,7 @@ function pageVehicleEdit(id) {
     </div>
     <div class="sec-title">管理の設定</div>
     <div class="form" style="margin-top:0">
+      ${field('前回のエンジン始動日', 'lastStart', rec ? (L.lastStartDate(index[rec.id]) || '') : '', { type: 'date', help: rec ? '新しい日付に変えると、その日の始動記録を追加します。' : '入れておくと、その日から放置日数を数えます。' })}
       ${field('放置の目安（この日数エンジンをかけないと知らせる）', 'idleThresholdDays', v.idleThresholdDays, { mode: 'numeric', unit: '日', cls: 'num' })}
       <div class="row2">${field('オイル交換の間隔（距離）', 'oilIntervalKm', v.oilIntervalKm, { mode: 'numeric', unit: 'km', cls: 'num' })}${field('（期間）', 'oilIntervalMonths', v.oilIntervalMonths, { mode: 'numeric', unit: 'ヶ月', cls: 'num' })}</div>
       ${field('一覧での並び順', 'order', v.order, { mode: 'numeric', cls: 'num', placeholder: '例：1（小さい順）' })}
@@ -772,7 +773,15 @@ function pageVehicleEdit(id) {
     doc.oilViscosity = vs === 'その他' ? val('viscOther') : vs;
     doc.oilType = pickVal('seg', 'otype');
     doc.color = pickVal('chips', 'color') || 'white';
+    // 前回のエンジン始動日：今の最終始動日より新しいときだけ、始動記録として追加する
+    const ls = val('lastStart');
+    const curStart = rec ? L.lastStartDate(index[rec.id]) : null;
+    if (ls && ls > L.today()) return alert('前回のエンジン始動日に、未来の日付は入れられません');
+    let addStart = false;
+    if (ls && (!curStart || ls > curStart)) addStart = true;
+    else if (ls && curStart && ls < curStart && !confirm(`記録済みの最終始動日（${slash(curStart)}）より前の日付です。始動日は変更せずに、ほかの項目だけ保存しますか？\n（始動日を戻したい場合は、「記録」画面で新しい始動記録を削除してください）`)) return;
     const saved = await store.put('vehicles', doc);
+    if (addStart) await store.put('startLogs', { vehicleId: saved.id, date: ls, at: null, manual: true });
     await loadAll();
     toast('台帳を保存しました');
     if (rec) goBack(`#/vehicle/${saved.id}`);
