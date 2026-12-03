@@ -1,10 +1,25 @@
 import * as store from './store.js';
 import * as L from './logic.js';
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 const VISC = ['0W-20', '5W-30', '10W-40', '50', '60'];
 const OIL_TYPES = ['全合成', '部分合成', '鉱物油'];
 const STATUS = { active: '稼働中', stored: '保管中', restore: 'レストア中' };
+// 車両カードの色（背景は薄く、文字は読みやすく）：[値, 名前, 背景, 枠線, 見本の色]
+const COLORS = [
+  ['white', '白', '#FFFFFF', '#E4E4E0', '#FFFFFF'],
+  ['black', '黒', '#E9EAEC', '#C6C9CE', '#2B2D31'],
+  ['silver', 'シルバー', '#F0F3F6', '#D2D8DF', '#A9B1BA'],
+  ['red', '赤', '#FCEDEC', '#F0C6C2', '#C0392B'],
+  ['gold', 'ゴールド', '#FAF4E1', '#E6D49E', '#C9A646'],
+  ['blue', '青', '#ECF2FB', '#C8D8F0', '#2A62B0'],
+  ['green', '緑', '#EDF6EF', '#C7E2CD', '#2E7D4F'],
+];
+function colorOf(v) { return COLORS.find((c) => c[0] === v.color) || COLORS[0]; }
+function colorDot(v, size = 12) {
+  const c = colorOf(v);
+  return `<span aria-hidden="true" style="display:inline-block;flex:none;width:${size}px;height:${size}px;border-radius:50%;background:${c[4]};border:1px solid ${c[0] === 'white' ? '#B9B9B4' : c[4]}"></span>`;
+}
 const SCHEDULE_SUGGEST = ['ミッションオイル交換', 'デフオイル交換', 'トランスファーオイル交換', 'ブレーキフルード交換', 'クーラント交換', 'プラグ交換', 'バッテリー交換', 'タイヤ交換', 'チェーン清掃・給油', 'キャブのオーバーホール'];
 
 const app = document.getElementById('app');
@@ -202,9 +217,11 @@ function vehicleCard(v) {
   const oilW = o.level === 'overdue' || o.level === 'soon';
   const avg = L.avgKmpl(L.fuelSeries(g.fuel));
   const ol = oilLabel(o);
-  return `<div class="vcard ${o.level === 'overdue' ? 'over' : idleW || oilW ? 'warn' : ''}">
+  const col = colorOf(v);
+  const state = o.level === 'overdue' ? 'over' : idleW || oilW ? 'warn' : '';
+  return `<div class="vcard ${state}" style="background:${col[2]};${state ? '' : `border-color:${col[3]}`}">
     <a class="main" href="#/vehicle/${v.id}">
-      <span class="name">${esc(v.name)}<span class="badge">${kindLabel(v)}${v.status && v.status !== 'active' ? '・' + STATUS[v.status] : ''}</span></span>
+      <span class="name">${colorDot(v)}${esc(v.name)}<span class="badge">${kindLabel(v)}${v.status && v.status !== 'active' ? '・' + STATUS[v.status] : ''}</span></span>
       <span class="stats">
         <span>放置 <b class="num ${idleW ? 'w' : ''}">${idle === null ? '記録なし' : idle}</b>${idle === null ? '' : '日'}</span>
         <span>オイル <b class="num ${ol.cls}">${ol.text}</b></span>
@@ -571,7 +588,7 @@ function pageVehicles() {
   let html = `<div class="top"><h1>台帳</h1><a class="fab-add" href="#/vehicle-edit/new" style="display:flex;align-items:center">＋ 車両を追加</a></div>`;
   if (!vs.length) { app.innerHTML = html + `<div class="card empty">車両を登録すると、ここに一覧が表示されます。</div>`; return; }
   html += `<div class="list">${vs.map((v) => `<a class="item" href="#/vehicle/${v.id}"><span class="body">
-      <span class="t" style="font-weight:700">${esc(v.name)}</span>
+      <span class="t" style="font-weight:700;display:flex;align-items:center;gap:8px">${colorDot(v)}${esc(v.name)}</span>
       <span class="d">${esc([kindLabel(v), v.model, v.year, STATUS[v.status || 'active']].filter(Boolean).join('・'))}</span></span>
       <span class="right muted">›</span></a>`).join('')}</div>`;
   app.innerHTML = html;
@@ -585,7 +602,7 @@ function pageVehicle(id) {
   const v = g.vehicle;
   const tab = ui.vehicleTab;
   let html = `${bar('', `<a class="link-btn" href="#/vehicle-edit/${v.id}" style="display:flex;align-items:center">編集</a>`)}
-    <div class="hero"><h1>${esc(v.name)}</h1><div class="sub">${esc([kindLabel(v), v.model, v.year, v.plate, STATUS[v.status || 'active']].filter(Boolean).join('　'))}</div></div>
+    <div class="hero"><h1 style="display:flex;align-items:center;gap:10px">${colorDot(v, 16)}${esc(v.name)}</h1><div class="sub">${esc([kindLabel(v), v.model, v.year, v.plate, STATUS[v.status || 'active']].filter(Boolean).join('　'))}</div></div>
     ${seg('vt', [['summary', '概要'], ['records', '記録'], ['ledger', '台帳']], tab, 'mx')}`;
   if (tab === 'summary') html += vehicleSummary(g);
   else if (tab === 'records') {
@@ -692,6 +709,9 @@ function pageVehicleEdit(id) {
     <div class="form" style="margin-top:0">
       ${field('呼び名（一覧に表示する名前）', 'name', v.name, { placeholder: '例：ハチロク、SR' })}
       <div class="field"><span>区分</span>${seg('kind', [['car', '車'], ['bike', 'バイク']], v.kind)}</div>
+      <div class="field"><span>ホームでの色</span>
+        <div class="chips wrap" data-chips="color" data-value="${esc(colorOf(v)[0])}">${COLORS.map((c) => `<button type="button" class="chip sq color-chip ${c[0] === colorOf(v)[0] ? 'on' : ''}" data-val="${c[0]}" style="background:${c[2]};border-color:${c[3]}">
+          <span aria-hidden="true" style="width:14px;height:14px;border-radius:50%;background:${c[4]};border:1px solid ${c[0] === 'white' ? '#B9B9B4' : c[4]};margin-right:6px"></span>${c[1]}</button>`).join('')}</div></div>
       ${field('車種', 'model', v.model)}
       <div class="row2">${field('年式', 'year', v.year, { placeholder: '例：1983' })}${field('型式', 'typeCode', v.typeCode)}</div>
       ${field('ナンバー', 'plate', v.plate)}
@@ -736,6 +756,7 @@ function pageVehicleEdit(id) {
   showCar(v.kind);
   bindPick('seg', 'status');
   bindPick('seg', 'otype');
+  bindPick('chips', 'color');
   bindPick('chips', 'visc', (x) => { $('[name="viscOther"]').style.display = x === 'その他' ? '' : 'none'; });
   $('#save').onclick = async () => {
     const name = val('name');
@@ -750,6 +771,7 @@ function pageVehicleEdit(id) {
     for (const k of ['odoAtRegister', 'oilQtyWithFilter', 'oilQtyWithoutFilter', 'idleThresholdDays', 'oilIntervalKm', 'oilIntervalMonths', 'order']) doc[k] = L.num(val(k));
     doc.oilViscosity = vs === 'その他' ? val('viscOther') : vs;
     doc.oilType = pickVal('seg', 'otype');
+    doc.color = pickVal('chips', 'color') || 'white';
     const saved = await store.put('vehicles', doc);
     await loadAll();
     toast('台帳を保存しました');

@@ -172,3 +172,10 @@ body.no-tab .toast{bottom:calc(var(--safe-b) + 16px)}
 .stat.r{background:var(--red-bg);border-color:var(--red-line);color:var(--red)}
 .stat.r .k,.stat.r .s{color:var(--red)}
 .vcard .main > .small{font-size:11px}
+
+/* 色の選択：選んだ色は黒い枠で示す（背景色は変えない） */
+.chip.color-chip{color:var(--ink)}
+.chip.color-chip.on{color:var(--ink);border:2px solid var(--ink)!important;font-weight:700}
+/* 色付きカードの上でも読みやすい警告色 */
+.vcard .stats b.w{color:#AD3A0A}
+.vcard .stats b.r,.vcard .small.r{color:#B71C1C!important}
