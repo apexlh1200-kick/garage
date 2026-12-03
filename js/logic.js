@@ -69,17 +69,27 @@ export function buildIndex(all) {
   return by;
 }
 
-export function currentOdo(g) {
-  let max = null;
-  for (const arr of [g.fuel, g.oil, g.maint]) {
+// いちばん新しい（大きい）ODOと、その元になった記録（給油・整備・オイル交換・登録時）
+export function latestOdo(g) {
+  let best = null;
+  const take = (arr, source) => {
     for (const r of arr) {
       const o = num(r.odo);
-      if (o !== null && (max === null || o > max)) max = o;
+      if (o === null) continue;
+      if (!best || o > best.odo || (o === best.odo && (r.date || '') > (best.date || ''))) best = { odo: o, date: r.date || null, source };
     }
-  }
+  };
+  take(g.fuel, '給油');
+  take(g.maint, '整備');
+  take(g.oil, 'オイル交換');
   const base = num(g.vehicle.odoAtRegister);
-  if (base !== null && (max === null || base > max)) max = base;
-  return max;
+  if (base !== null && (!best || base > best.odo)) best = { odo: base, date: null, source: '登録時' };
+  return best;
+}
+
+export function currentOdo(g) {
+  const l = latestOdo(g);
+  return l ? l.odo : null;
 }
 
 // 満タン法の燃費。満タンでない給油は次の満タンでまとめて計算する。
@@ -152,10 +162,11 @@ export function oilStatus(g, t = today()) {
   const ik = num(v.oilIntervalKm), im = num(v.oilIntervalMonths);
   const nextOdo = ik && num(last.odo) !== null ? num(last.odo) + ik : null;
   const nextDate = im ? addMonths(last.date, im) : null;
-  const cur = currentOdo(g);
+  const basis = latestOdo(g);
+  const cur = basis ? basis.odo : null;
   const remKm = nextOdo !== null && cur !== null ? nextOdo - cur : null;
   const remDays = nextDate ? daysBetween(t, nextDate) : null;
-  return { known: true, last, nextOdo, nextDate, remKm, remDays, level: level(remKm, remDays) };
+  return { known: true, last, nextOdo, nextDate, remKm, remDays, basis, level: level(remKm, remDays) };
 }
 
 // 整備予定1件の状況
@@ -200,7 +211,7 @@ export function alerts(index, t = today()) {
     }
     const o = oilStatus(g, t);
     if (o.level === 'overdue' || o.level === 'soon') {
-      out.push({ vehicleId: id, name: v.name, text: 'オイル交換', value: remainText(o.remKm, o.remDays), level: o.level, sort: 1 });
+      out.push({ vehicleId: id, name: v.name, text: o.level === 'overdue' ? '要オイル交換' : 'オイル交換', value: o.level === 'overdue' ? overdueText(o.remKm, o.remDays) : remainText(o.remKm, o.remDays), level: o.level, sort: 1 });
     }
     for (const s of g.schedules) {
       if (s.done) continue;
@@ -221,6 +232,13 @@ export function alerts(index, t = today()) {
   }
   out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'overdue' ? -1 : 1) || a.sort - b.sort);
   return out;
+}
+
+export function overdueText(remKm, remDays) {
+  const parts = [];
+  if (remKm !== null && remKm < 0) parts.push(`${fmtInt(-remKm)}km超過`);
+  if (remDays !== null && remDays < 0) parts.push(`${-remDays}日超過`);
+  return parts.join('／');
 }
 
 export function remainText(remKm, remDays) {

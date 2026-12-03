@@ -3,6 +3,7 @@
   --line:#E4E4E0; --line2:#EDEDEA; --chip:#EDEDEA; --border:#DADAD6;
   --blue:#1C64B8; --blue-ink:#1C4F91; --blue-bg:#EEF4FC;
   --warn:#C2410C; --warn-ink:#9A3412; --warn-bg:#FFF1E8; --warn-line:#F6C9AE;
+  --red:#C62828; --red-bg:#FDECEC; --red-line:#F2B8B5;
   --purple-bg:#F3EEFB; --purple-ink:#5B3E96;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
@@ -163,3 +164,11 @@ body.no-tab .tabbar{display:none}
 body.no-tab .toast{bottom:calc(var(--safe-b) + 16px)}
 .fab-add{height:40px;padding:0 14px;border-radius:20px;border:none;background:var(--ink);color:#fff;font-size:14px;font-weight:700}
 .filters{margin:0 0 4px}
+
+/* 要オイル交換（超過）は赤 */
+.r{color:var(--red)!important}
+.stats b.r{color:var(--red)}
+.vcard.over{border-color:var(--red-line)}
+.stat.r{background:var(--red-bg);border-color:var(--red-line);color:var(--red)}
+.stat.r .k,.stat.r .s{color:var(--red)}
+.vcard .main > .small{font-size:11px}

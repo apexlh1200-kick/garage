@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import * as L from './logic.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const VISC = ['0W-20', '5W-30', '10W-40', '50', '60'];
 const OIL_TYPES = ['全合成', '部分合成', '鉱物油'];
 const STATUS = { active: '稼働中', stored: '保管中', restore: 'レストア中' };
@@ -136,6 +136,24 @@ async function addStart(vehicleId) {
   toast(`${vname(vehicleId)} の始動を記録しました`, async () => { await store.remove('startLogs', doc.id); await loadAll(); render(); });
 }
 
+// オイル交換の表示（超過は赤で「要オイル交換」）
+function oilLabel(o) {
+  if (!o.known) return { text: '記録なし', cls: '' };
+  if (o.level === 'overdue') return { text: '要オイル交換', cls: 'r' };
+  const text = o.remKm !== null ? `あと${fmt(o.remKm)}km` : (o.remDays !== null ? `あと${o.remDays}日` : '間隔未設定');
+  return { text, cls: o.level === 'soon' ? 'w' : '' };
+}
+function overText(o) {
+  const parts = [];
+  if (o.remKm !== null && o.remKm < 0) parts.push(`${fmt(-o.remKm)}km超過`);
+  if (o.remDays !== null && o.remDays < 0) parts.push(`${-o.remDays}日超過`);
+  return parts.join('／');
+}
+function basisText(b) {
+  if (!b) return '';
+  return `最新ODO ${fmt(b.odo)} km（${b.date ? md(b.date) + ' ' : ''}${b.source}）`;
+}
+
 // ---------- ホーム ----------
 function pageHome() {
   setChrome('home');
@@ -148,7 +166,7 @@ function pageHome() {
   const backupNote = backupReminder();
   if (al.length) {
     html += `<section class="alert"><h2>要対応 ${al.length}件</h2>${al.map((a) =>
-      `<a href="#/vehicle/${a.vehicleId}"><span>${esc(a.name)}　${esc(a.text)}</span><b class="num">${esc(a.value)}</b></a>`).join('')}</section>`;
+      `<a href="#/vehicle/${a.vehicleId}"><span class="${a.text === '要オイル交換' ? 'r' : ''}" style="${a.text === '要オイル交換' ? 'font-weight:700' : ''}">${esc(a.name)}　${esc(a.text)}</span><b class="num ${a.text === '要オイル交換' ? 'r' : ''}">${esc(a.value)}</b></a>`).join('')}</section>`;
   } else {
     html += `<div class="ok-box">対応が必要なものはありません。</div>`;
   }
@@ -171,16 +189,16 @@ function vehicleCard(v) {
   const o = L.oilStatus(g);
   const oilW = o.level === 'overdue' || o.level === 'soon';
   const avg = L.avgKmpl(L.fuelSeries(g.fuel));
-  let oilText = '記録なし';
-  if (o.known) oilText = o.remKm !== null ? (o.remKm < 0 ? `${fmt(-o.remKm)}km超過` : `あと${fmt(o.remKm)}km`) : (o.remDays !== null ? (o.remDays < 0 ? `${-o.remDays}日超過` : `あと${o.remDays}日`) : '間隔未設定');
-  return `<div class="vcard ${idleW || oilW ? 'warn' : ''}">
+  const ol = oilLabel(o);
+  const basis = L.latestOdo(g);
+  return `<div class="vcard ${o.level === 'overdue' ? 'over' : idleW || oilW ? 'warn' : ''}">
     <a class="main" href="#/vehicle/${v.id}">
       <span class="name">${esc(v.name)}<span class="badge">${kindLabel(v)}${v.status && v.status !== 'active' ? '・' + STATUS[v.status] : ''}</span></span>
       <span class="stats">
         <span>放置 <b class="num ${idleW ? 'w' : ''}">${idle === null ? '記録なし' : idle}</b>${idle === null ? '' : '日'}</span>
-        <span>オイル <b class="num ${oilW ? 'w' : ''}">${oilText}</b></span>
+        <span>オイル <b class="num ${ol.cls}">${ol.text}</b></span>
         <span>燃費 <b class="num">${avg ? fmt1(avg) : '—'}</b></span>
-      </span></a>
+      </span>${basis ? `<span class="small muted num">${esc(basisText(basis))}</span>` : ''}</a>
     <button class="start-btn" data-start="${v.id}" aria-label="${esc(v.name)}のエンジン始動を記録">始動</button></div>`;
 }
 
@@ -285,6 +303,7 @@ function pageOil(id, q) {
         <div class="row2">${field('数量', 'qty', r.qty, { mode: 'decimal', unit: 'L', cls: 'mid num' })}
           <div class="switch-row" style="border-top:none"><span style="font-size:14px">フィルター<br>交換</span><label class="switch"><input type="checkbox" name="filter" ${r.filter ? 'checked' : ''} aria-label="フィルター交換"><span></span></label></div></div>
       </div>
+      ${!rec && index[vehicleId].oil.length ? (() => { const p = index[vehicleId].oil[index[vehicleId].oil.length - 1]; return `<a class="small" href="#/oil/${p.id}" style="display:block;margin:8px 20px 0;color:var(--blue)">前回：${esc(slash(p.date))}・${fmt(p.odo)} km・${esc(p.viscosity || '')}（修正する ›）</a>`; })() : ''}
       ${v.oilQtyWithFilter || v.oilQtyWithoutFilter ? `<div class="small muted" style="margin:6px 20px 0">指定量：フィルター交換あり ${esc(v.oilQtyWithFilter || '—')} L ／ なし ${esc(v.oilQtyWithoutFilter || '—')} L（台帳より）</div>` : ''}
       <div class="info" style="display:block"><div class="k">次回の予定（自動で計算）</div><div class="v s" id="next">—</div><div class="k" id="nextSub"></div></div>
       <div class="form">${field('メモ（銘柄など・任意）', 'memo', r.memo, { placeholder: '例：銘柄、抜いたオイルの状態' })}</div>
@@ -395,15 +414,16 @@ function scheduleItems(vehicleFilter = 'all', kindFilter = 'all') {
 function schedRow(it) {
   const st = it.st;
   const warn = st.level === 'overdue' || st.level === 'soon';
+  const red = st.level === 'overdue';
   const detail = [];
   if (st.nextDate) detail.push(ymdJa(st.nextDate));
   if (st.nextOdo !== null && st.nextOdo !== undefined) detail.push(`${fmt(st.nextOdo)} km`);
-  const due = it.note || (st.level === 'none' ? (it.kind === 'periodic' ? '前回の実施日・ODOを入れると計算します' : '時期未定') : `${L.remainText(st.remKm, st.remDays)}${detail.length ? `（${detail.join('・')}）` : ''}`);
+  let due = it.note || (st.level === 'none' ? (it.kind === 'periodic' ? '前回の実施日・ODOを入れると計算します' : '時期未定') : `${L.remainText(st.remKm, st.remDays)}${detail.length ? `（${detail.join('・')}）` : ''}`);
   const editHref = it.oil ? `#/vehicle-edit/${it.v.id}` : `#/schedule-edit/${it.s.id}`;
   const doneHref = it.oil ? `#/oil?v=${it.v.id}` : `#/maint?v=${it.v.id}&sid=${it.s.id}`;
   return `<div class="item"><a class="body" href="${editHref}">
       <span class="tags"><span class="badge">${esc(it.v.name)}</span><span class="badge ${it.kind === 'periodic' ? 'reg' : 'irr'}">${it.kind === 'periodic' ? '定期' : '不定期'}</span></span>
-      <span class="t">${esc(it.title)}</span><span class="d ${warn ? 'w' : ''}">${esc(due)}</span></a>
+      <span class="t ${red && it.oil ? 'r' : ''}" style="${red && it.oil ? 'font-weight:700' : ''}">${esc(red && it.oil ? '要オイル交換' : it.title)}</span><span class="d ${red ? 'r' : warn ? 'w' : ''}">${esc(due)}</span></a>
     <a class="done-btn" href="${doneHref}" style="display:flex;align-items:center;justify-content:center">済み</a></div>`;
 }
 
@@ -564,6 +584,8 @@ function pageVehicle(id) {
   app.innerHTML = html;
   bindBack('#/vehicles');
   bindPick('seg', 'vt', (x) => { ui.vehicleTab = x; pageVehicle(id); });
+  $$('[data-all-oil]').forEach((b) => { b.onclick = () => { ui.recType = 'oil'; ui.recVehicle = b.dataset.allOil; location.hash = '#/records'; }; });
+  $$('a[href="#oil-history"]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); const t = $('#oil-history'); if (t) t.scrollIntoView({ behavior: 'smooth' }); }; });
   $$('[data-start]').forEach((b) => { b.onclick = () => addStart(b.dataset.start); });
   bindStartDelete();
 }
@@ -578,18 +600,22 @@ function vehicleSummary(g) {
   const avg = L.avgKmpl(series);
   const lastS = series[series.length - 1];
   const cur = L.currentOdo(g);
-  const lastFuel = g.fuel[g.fuel.length - 1];
+  const basisInfo = L.latestOdo(g);
   const drop = L.fuelDrop(series);
   let oilV = '記録なし', oilS = '';
   if (o.known) {
-    oilV = o.remKm !== null ? (o.remKm < 0 ? `${fmt(-o.remKm)}<small>km超過</small>` : `あと${fmt(o.remKm)}<small>km</small>`) : (o.remDays !== null ? `あと${o.remDays}<small>日</small>` : '間隔未設定');
-    oilS = o.nextDate ? `または ${ymdJa(o.nextDate)}` : `前回 ${slash(o.last.date)}`;
+    if (o.level === 'overdue') { oilV = '要オイル交換'; oilS = overText(o); }
+    else {
+      oilV = o.remKm !== null ? `あと${fmt(o.remKm)}<small>km</small>` : (o.remDays !== null ? `あと${o.remDays}<small>日</small>` : '間隔未設定');
+      oilS = o.nextDate ? `または ${ymdJa(o.nextDate)}まで` : '';
+    }
   }
   let html = `<div class="grid2">
     <div class="stat ${idleW ? 'w' : ''}"><span class="k">エンジン未始動</span><span class="v num">${idle === null ? '—' : idle}<small>日</small></span><span class="s">${th ? `目安 ${th}日` : '目安未設定'}${L.lastStartDate(g) ? `／最終 ${md(L.lastStartDate(g))}` : ''}</span></div>
-    <div class="stat ${o.level === 'overdue' || o.level === 'soon' ? 'w' : ''}"><span class="k">次のオイル交換</span><span class="v num">${oilV}</span><span class="s">${esc(oilS)}</span></div>
+    <a class="stat ${o.level === 'overdue' ? 'r' : o.level === 'soon' ? 'w' : ''}" href="#oil-history"><span class="k">次のオイル交換</span><span class="v num" ${o.level === 'overdue' ? 'style="font-size:19px"' : ''}>${oilV}</span><span class="s">${esc(oilS)}</span></a>
     <div class="stat"><span class="k">平均燃費（直近5回）</span><span class="v num">${avg ? fmt1(avg) : '—'}<small> km/L</small></span><span class="s">${lastS ? `前回 ${fmt1(lastS.kmpl)} km/L` : '満タン給油2回で計算'}</span></div>
-    <div class="stat"><span class="k">ODO</span><span class="v num">${cur === null ? '—' : fmt(cur)}<small> km</small></span><span class="s">${lastFuel ? `最終給油 ${md(lastFuel.date)}` : ''}</span></div></div>`;
+    <div class="stat"><span class="k">ODO（最新）</span><span class="v num">${cur === null ? '—' : fmt(cur)}<small> km</small></span><span class="s">${basisInfo ? `${basisInfo.date ? md(basisInfo.date) + ' ' : ''}${basisInfo.source}の記録` : ''}</span></div></div>
+    ${o.known ? `<div class="small muted" style="margin:8px 20px 0;line-height:1.6">オイル交換までの残りは、前回の交換（${slash(o.last.date)}・${fmt(o.last.odo)} km）＋交換間隔から、最新ODO（給油・整備・オイル交換の記録のうち最大）を差し引いて計算しています。</div>` : ''}`;
   if (series.length) {
     const last = series.slice(-10);
     const max = Math.max(...last.map((s) => s.kmpl)), min = Math.min(...last.map((s) => s.kmpl));
@@ -599,6 +625,15 @@ function vehicleSummary(g) {
       <div class="chart">${last.map((s) => `<div class="c"><span class="num">${fmt1(s.kmpl)}</span><i class="${s.kmpl < avgAll * 0.85 ? 'w' : ''}" style="height:${Math.max(4, Math.round(((s.kmpl - base) / (max - base || 1)) * 80))}px"></i></div>`).join('')}</div>
       ${drop ? `<div class="small" style="color:var(--warn-ink);margin-top:8px">直近の燃費が、それまでの平均より${drop.pct}%低下しています。</div>` : ''}</div>`;
   }
+  const oils = [...g.oil].reverse();
+  html += `<div class="sec-title" id="oil-history"><span>オイル交換の履歴</span><span class="hint">タップで修正・削除</span></div>`;
+  html += oils.length ? `<div class="list">${oils.slice(0, 5).map((r) => `<a class="item" href="#/oil/${r.id}"><span class="body">
+      <span class="t num">${esc(slash(r.date))}　${fmt(r.odo)} km</span>
+      <span class="d">${esc([r.viscosity, r.type, r.qty ? fmt1(r.qty) + ' L' : '', r.filter ? 'フィルター交換' : ''].filter(Boolean).join('・') || '内容未入力')}</span></span>
+      <span class="right muted">修正 ›</span></a>`).join('')}</div>
+      ${oils.length > 5 ? `<button class="link-btn" data-all-oil="${v.id}" style="margin:2px 12px 0">すべてのオイル交換を見る（${oils.length}件）</button>` : ''}`
+    : `<div class="card empty" style="margin-top:0">オイル交換の記録はまだありません。<br>過去の交換も、日付とODOを入れて登録できます。</div>`;
+  html += `<div class="actions" style="margin-top:8px"><a class="btn sub" href="#/oil?v=${v.id}" style="display:flex;align-items:center;justify-content:center">オイル交換を追加（過去の分も可）</a></div>`;
   const ex = L.expiries(v);
   if (ex.length) html += `<div class="card" style="padding:0 14px">${ex.map((e) => `<div class="kv ${e.level !== 'later' ? 'w' : ''}"><span class="k">${e.label}</span><span class="v">${ymdJa(e.date)}${e.level !== 'later' ? `（${e.remDays < 0 ? -e.remDays + '日超過' : 'あと' + e.remDays + '日'}）` : ''}</span></div>`).join('')}</div>`;
   const items = scheduleItems(v.id, 'all').slice(0, 5);
