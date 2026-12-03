@@ -2,7 +2,8 @@
 
 export const SOON_KM = 300;     // 残り何km以下で「まもなく」
 export const SOON_DAYS = 30;    // 残り何日以下で「まもなく」
-export const EXPIRY_DAYS = 45;  // 車検・自賠責・保険を何日前から知らせるか
+export const EXPIRY_DAYS = 45;  // 自賠責・任意保険を何日前から知らせるか
+export const INSPECTION_DAYS = 75; // 車検を何日前から知らせるか（2ヶ月前から受検できるので、予約・準備の分を見込む）
 
 export function today() {
   const d = new Date();
@@ -187,13 +188,13 @@ export function scheduleStatus(s, g, t = today()) {
 
 export function expiries(v, t = today()) {
   const items = [
-    ['車検', v.inspectionDate],
-    ['自賠責', v.jibaisekiDate],
-    ['任意保険', v.insuranceDate],
+    ['車検', v.inspectionDate, INSPECTION_DAYS],
+    ['自賠責', v.jibaisekiDate, EXPIRY_DAYS],
+    ['任意保険', v.insuranceDate, EXPIRY_DAYS],
   ];
-  return items.filter(([, d]) => d).map(([label, date]) => {
+  return items.filter(([, d]) => d).map(([label, date, warnDays]) => {
     const rem = daysBetween(t, date);
-    return { label, date, remDays: rem, level: rem < 0 ? 'overdue' : rem <= EXPIRY_DAYS ? 'soon' : 'later' };
+    return { label, date, remDays: rem, level: rem < 0 ? 'overdue' : rem <= warnDays ? 'soon' : 'later' };
   });
 }
 

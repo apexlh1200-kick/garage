@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import * as L from './logic.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const VISC = ['0W-20', '5W-30', '10W-40', '50', '60'];
 const OIL_TYPES = ['全合成', '部分合成', '鉱物油'];
 const STATUS = { active: '稼働中', stored: '保管中', restore: 'レストア中' };

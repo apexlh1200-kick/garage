@@ -1,6 +1,6 @@
 // オフラインでも開けるように、アプリのファイルをiPhoneに保存しておく。
 // アプリを更新したら CACHE の番号を1つ上げること（例：v2）。
-const CACHE = 'garage-log-v4';
+const CACHE = 'garage-log-v5';
 const FILES = [
   './', './index.html', './css/style.css',
   './js/app.js', './js/store.js', './js/logic.js',
