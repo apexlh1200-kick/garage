@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import * as L from './logic.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const VISC = ['0W-20', '5W-30', '10W-40', '50', '60'];
 const OIL_TYPES = ['全合成', '部分合成', '鉱物油'];
 const STATUS = { active: '稼働中', stored: '保管中', restore: 'レストア中' };
@@ -140,8 +140,20 @@ async function addStart(vehicleId) {
 function oilLabel(o) {
   if (!o.known) return { text: '記録なし', cls: '' };
   if (o.level === 'overdue') return { text: '要オイル交換', cls: 'r' };
-  const text = o.remKm !== null ? `あと${fmt(o.remKm)}km` : (o.remDays !== null ? `あと${o.remDays}日` : '間隔未設定');
-  return { text, cls: o.level === 'soon' ? 'w' : '' };
+  if (o.remKm !== null) return { text: `あと${fmt(o.remKm)}km`, cls: o.level === 'soon' ? 'w' : '' };
+  if (o.remDays !== null) return { text: `あと${o.remDays}日`, cls: o.level === 'soon' ? 'w' : '' };
+  return { text: '間隔未設定', cls: '' };
+}
+// 車両カードの2行目：残り距離（km）を常に出す。出せないときは理由を出す
+function oilKmLine(o, g) {
+  const v = g.vehicle;
+  if (!o.known) return 'オイル交換の記録がありません（車両の詳細から過去の交換を登録できます）';
+  if (L.num(o.last.odo) === null) return '前回のオイル交換にODOが入っていないため、残り距離を計算できません';
+  if (!L.num(v.oilIntervalKm)) return '台帳の「オイル交換の間隔（距離）」が未設定のため、残り距離を計算できません';
+  const km = o.remKm < 0 ? `${fmt(-o.remKm)}km超過` : `あと${fmt(o.remKm)}km`;
+  const days = o.remDays === null ? '' : o.remDays < 0 ? `・期間は${-o.remDays}日超過` : '';
+  const b = o.basis;
+  return `交換まで ${km}${days}（次回 ${fmt(o.nextOdo)}km − 最新 ${fmt(b.odo)}km${b.date ? `・${md(b.date)} ` : '・'}${b.source}）`;
 }
 function overText(o) {
   const parts = [];
@@ -190,7 +202,6 @@ function vehicleCard(v) {
   const oilW = o.level === 'overdue' || o.level === 'soon';
   const avg = L.avgKmpl(L.fuelSeries(g.fuel));
   const ol = oilLabel(o);
-  const basis = L.latestOdo(g);
   return `<div class="vcard ${o.level === 'overdue' ? 'over' : idleW || oilW ? 'warn' : ''}">
     <a class="main" href="#/vehicle/${v.id}">
       <span class="name">${esc(v.name)}<span class="badge">${kindLabel(v)}${v.status && v.status !== 'active' ? '・' + STATUS[v.status] : ''}</span></span>
@@ -198,7 +209,7 @@ function vehicleCard(v) {
         <span>放置 <b class="num ${idleW ? 'w' : ''}">${idle === null ? '記録なし' : idle}</b>${idle === null ? '' : '日'}</span>
         <span>オイル <b class="num ${ol.cls}">${ol.text}</b></span>
         <span>燃費 <b class="num">${avg ? fmt1(avg) : '—'}</b></span>
-      </span>${basis ? `<span class="small muted num">${esc(basisText(basis))}</span>` : ''}</a>
+      </span><span class="small num ${o.level === 'overdue' ? 'r' : 'muted'}">${esc(oilKmLine(o, g))}</span></a>
     <button class="start-btn" data-start="${v.id}" aria-label="${esc(v.name)}のエンジン始動を記録">始動</button></div>`;
 }
 
