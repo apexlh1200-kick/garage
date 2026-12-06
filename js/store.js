@@ -9,10 +9,11 @@ export const COLLECTIONS = [
   'maintenanceLogs', // 整備記録
   'schedules',       // 整備予定（定期・不定期）
   'startLogs',       // エンジン始動記録
+  'actionLogs',      // 定期の操作（4WDに入れる など）の記録
 ];
 
 const DB_NAME = 'garage-log';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 2: actionLogs を追加
 let dbPromise = null;
 
 function openDB() {

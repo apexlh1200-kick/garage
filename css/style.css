@@ -179,3 +179,8 @@ body.no-tab .toast{bottom:calc(var(--safe-b) + 16px)}
 /* 色付きカードの上でも読みやすい警告色 */
 .vcard .stats b.w{color:#AD3A0A}
 .vcard .stats b.r,.vcard .small.r{color:#B71C1C!important}
+
+/* 定期の操作（4WDなど）のボタン */
+.btn-col{display:flex;flex-direction:column;gap:6px;flex:none}
+.act-btn{width:auto;min-width:64px;max-width:92px;height:40px;padding:0 6px;font-size:12px;line-height:1.2;background:#EDF6EF;border-color:#2E7D4F;color:#1E5E3A}
+.act-row .field{padding:8px 0}

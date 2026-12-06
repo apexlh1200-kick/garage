@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import * as L from './logic.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const VISC = ['0W-20', '5W-30', '10W-40', '50', '60'];
 const OIL_TYPES = ['全合成', '部分合成', '鉱物油'];
 const STATUS = { active: '稼働中', stored: '保管中', restore: 'レストア中' };
@@ -142,6 +142,21 @@ function noVehicles() {
   <div class="actions"><a class="btn" href="#/vehicle-edit/new" style="display:flex;align-items:center;justify-content:center">車両を登録する</a></div>`;
 }
 
+// 定期の操作（例：4WDに入れる）をワンタップで記録
+async function addAction(vehicleId, actionId) {
+  const v = index[vehicleId] && index[vehicleId].vehicle;
+  const a = v && L.vehicleActions(v).find((x) => x.id === actionId);
+  if (!a) return;
+  const now = new Date();
+  const doc = await store.put('actionLogs', { vehicleId, actionId, name: a.name, at: now.toISOString(), date: L.ymd(now) });
+  await loadAll();
+  render();
+  toast(`${v.name} の「${a.name}」を記録しました`, async () => { await store.remove('actionLogs', doc.id); await loadAll(); render(); });
+}
+function bindActions() {
+  $$('[data-action]').forEach((b) => { b.onclick = () => addAction(b.dataset.vid, b.dataset.action); });
+}
+
 async function addStart(vehicleId) {
   const now = new Date();
   const doc = await store.put('startLogs', { vehicleId, at: now.toISOString(), date: L.ymd(now) });
@@ -206,6 +221,7 @@ function pageHome() {
     <div class="vlist">${vs.map(vehicleCard).join('')}</div>`;
   app.innerHTML = html;
   $$('[data-start]').forEach((b) => { b.onclick = () => addStart(b.dataset.start); });
+  bindActions();
 }
 
 function vehicleCard(v) {
@@ -215,19 +231,25 @@ function vehicleCard(v) {
   const idleW = th && idle !== null && idle >= th && v.status !== 'restore';
   const o = L.oilStatus(g);
   const oilW = o.level === 'overdue' || o.level === 'soon';
-  const avg = L.avgKmpl(L.fuelSeries(g.fuel));
+  const avg = L.avgKmpl(L.seriesFor(g));
   const ol = oilLabel(o);
   const col = colorOf(v);
-  const state = o.level === 'overdue' ? 'over' : idleW || oilW ? 'warn' : '';
+  const acts = L.vehicleActions(v).map((a) => ({ a, st: L.actionStatus(g, a) }));
+  const actW = acts.some((x) => x.st.due) && v.status !== 'restore';
+  const state = o.level === 'overdue' ? 'over' : idleW || oilW || actW ? 'warn' : '';
   return `<div class="vcard ${state}" style="background:${col[2]};${state ? '' : `border-color:${col[3]}`}">
     <a class="main" href="#/vehicle/${v.id}">
       <span class="name">${colorDot(v)}${esc(v.name)}<span class="badge">${kindLabel(v)}${v.status && v.status !== 'active' ? '・' + STATUS[v.status] : ''}</span></span>
       <span class="stats">
         <span>放置 <b class="num ${idleW ? 'w' : ''}">${idle === null ? '記録なし' : idle}</b>${idle === null ? '' : '日'}</span>
         <span>オイル <b class="num ${ol.cls}">${ol.text}</b></span>
-        <span>燃費 <b class="num">${avg ? fmt1(avg) : '—'}</b></span>
+        <span>燃費 <b class="num">${avg ? fmt1(avg) : '—'}</b>${L.distFactor(v) !== 1 ? '<span class="small">（補正）</span>' : ''}</span>
+        ${acts.map(({ a, st }) => `<span>${esc(a.name)} <b class="num ${st.due && v.status !== 'restore' ? 'w' : ''}">${st.days === null ? '記録なし' : st.days === 0 ? '今日' : st.days + '日前'}</b></span>`).join('')}
       </span><span class="small num ${o.level === 'overdue' ? 'r' : 'muted'}">${esc(oilKmLine(o, g))}</span></a>
-    <button class="start-btn" data-start="${v.id}" aria-label="${esc(v.name)}のエンジン始動を記録">始動</button></div>`;
+    <div class="btn-col">
+      <button class="start-btn" data-start="${v.id}" aria-label="${esc(v.name)}のエンジン始動を記録">始動</button>
+      ${acts.map(({ a }) => `<button class="start-btn act-btn" data-vid="${v.id}" data-action="${esc(a.id)}" aria-label="${esc(v.name)}の${esc(a.name)}を記録">${esc(a.name)}</button>`).join('')}
+    </div></div>`;
 }
 
 function backupReminder() {
@@ -266,16 +288,18 @@ function pageFuel(id, q) {
     const odo = L.num(val('odo'));
     const prev = others.filter((x) => L.num(x.odo) !== null && (odo === null || L.num(x.odo) < odo)).sort((a, b) => L.num(a.odo) - L.num(b.odo)).pop();
     const help = $('[data-help="odo"]');
-    help.textContent = prev ? `前回 ${fmt(prev.odo)} km${odo !== null ? `（+${fmt(odo - L.num(prev.odo))} km）` : ''}` : '最初の給油記録です（燃費は次の満タンから計算）';
+    const factor = L.distFactor(g.vehicle);
+    const diff = prev && odo !== null ? odo - L.num(prev.odo) : null;
+    help.textContent = prev ? `前回 ${fmt(prev.odo)} km${diff !== null ? `（+${fmt(diff)} km${factor !== 1 ? `／実距離 約${fmt(diff * factor)} km` : ''}）` : ''}` : '最初の給油記録です（燃費は次の満タンから計算）';
     const cand = { id: '__new', odo, liters: val('liters'), full: val('full'), date: val('date') };
-    const series = L.fuelSeries(odo !== null ? [...others, cand] : others);
+    const series = L.fuelSeries(odo !== null ? [...others, cand] : others, factor);
     const hit = series.find((s) => s.id === '__new');
     const el = $('#kmpl');
     el.classList.toggle('s', !hit);
     el.textContent = hit ? `${fmt1(hit.kmpl)} km/L` : (val('full') ? '—' : '次の満タンで計算');
-    const avg = L.avgKmpl(L.fuelSeries(others));
+    const avg = L.avgKmpl(L.fuelSeries(others, factor));
     const liters = L.num(val('liters')), amount = L.num(val('amount'));
-    $('#kmplSide').innerHTML = `${avg ? `<span>平均 ${fmt1(avg)} km/L</span>` : ''}${liters && amount ? `<span>単価 ${fmt(amount / liters)} 円/L</span>` : ''}`;
+    $('#kmplSide').innerHTML = `${avg ? `<span>平均 ${fmt1(avg)} km/L</span>` : ''}${liters && amount ? `<span>単価 ${fmt(amount / liters)} 円/L</span>` : ''}${factor !== 1 ? `<span>距離×${factor} で計算</span>` : ''}`;
   };
   bindPick('chips', 'vehicle', update);
   $$('input').forEach((el) => { el.addEventListener('input', update); el.addEventListener('change', update); });
@@ -534,12 +558,13 @@ function pageScheduleEdit(id, q) {
 function recordRows(vehicleFilter, typeFilter, limit = 300) {
   const rows = [];
   const kmplById = {};
-  for (const id in index) for (const s of L.fuelSeries(index[id].fuel)) kmplById[s.id] = s.kmpl;
+  for (const id in index) for (const s of L.seriesFor(index[id])) kmplById[s.id] = s.kmpl;
   const ok = (r) => vehicleFilter === 'all' || r.vehicleId === vehicleFilter;
   if (typeFilter === 'all' || typeFilter === 'fuel') for (const r of all.fuelLogs.filter(ok)) rows.push({ sort: r.date + 'b', r, type: 'fuel' });
   if (typeFilter === 'all' || typeFilter === 'oil') for (const r of all.oilChanges.filter(ok)) rows.push({ sort: r.date + 'c', r, type: 'oil' });
   if (typeFilter === 'all' || typeFilter === 'maint') for (const r of all.maintenanceLogs.filter(ok)) rows.push({ sort: r.date + 'd', r, type: 'maint' });
   if (typeFilter === 'all' || typeFilter === 'start') for (const r of all.startLogs.filter(ok)) rows.push({ sort: (r.date || '') + 'a' + (r.at || ''), r, type: 'start' });
+  if (typeFilter === 'all' || typeFilter === 'action') for (const r of (all.actionLogs || []).filter(ok)) rows.push({ sort: (r.date || '') + 'a' + (r.at || ''), r, type: 'action' });
   rows.sort((a, b) => b.sort.localeCompare(a.sort));
   return rows.slice(0, limit).map(({ r, type }) => {
     const odo = L.num(r.odo) !== null ? `ODO ${fmt(r.odo)} km` : '';
@@ -551,6 +576,12 @@ function recordRows(vehicleFilter, typeFilter, limit = 300) {
     if (type === 'oil') return item(`#/oil/${r.id}`, r.vehicleId, 'オイル', '', `${r.viscosity || '粘度未入力'} ${r.type || ''} ${r.qty ? fmt1(r.qty) + ' L' : ''}`, meta([slash(r.date), odo, r.filter ? 'フィルター交換' : '']), '');
     if (type === 'maint') return item(`#/maint/${r.id}`, r.vehicleId, '整備', '', r.title, meta([slash(r.date), odo, r.cost ? `${fmt(r.cost)} 円` : '']), '');
     const t = r.at ? new Date(r.at) : null;
+    if (type === 'action') {
+      const v = index[r.vehicleId] && index[r.vehicleId].vehicle;
+      const a = v && L.vehicleActions(v).find((x) => x.id === r.actionId);
+      const nm = a ? a.name : (r.name || '操作');
+      return item('', r.vehicleId, '操作', '', r.manual ? `${nm}（手入力）` : nm, meta([slash(r.date), t ? `${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}` : '']), '', 'act:' + r.id);
+    }
     return item('', r.vehicleId, '始動', '', r.manual ? 'エンジン始動（手入力）' : 'エンジン始動', meta([slash(r.date), t ? `${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}` : '']), '', r.id);
   });
 }
@@ -561,8 +592,11 @@ function item(href, vehicleId, typeLabel, cls, title, detail, right, startId) {
 }
 function bindStartDelete() {
   $$('[data-del-start]').forEach((b) => { b.onclick = async () => {
-    if (!confirm('この始動記録を削除しますか？')) return;
-    await store.remove('startLogs', b.dataset.delStart); await loadAll(); render();
+    const isAct = b.dataset.delStart.startsWith('act:');
+    if (!confirm(isAct ? 'この操作の記録を削除しますか？' : 'この始動記録を削除しますか？')) return;
+    if (isAct) await store.remove('actionLogs', b.dataset.delStart.slice(4));
+    else await store.remove('startLogs', b.dataset.delStart);
+    await loadAll(); render();
   }; });
 }
 
@@ -571,7 +605,7 @@ function pageRecords() {
   const vs = vehicles();
   let html = `<div class="top"><h1>記録</h1></div>`;
   if (!vs.length) { app.innerHTML = html + noVehicles(); return; }
-  html += `${seg('rt', [['all', 'すべて'], ['fuel', '給油'], ['oil', 'オイル'], ['maint', '整備'], ['start', '始動']], ui.recType, 'mx')}
+  html += `${seg('rt', [['all', 'すべて'], ['fuel', '給油'], ['oil', 'オイル'], ['maint', '整備'], ['start', '始動'], ['action', '操作']], ui.recType, 'mx')}
     <div style="margin:8px 0 12px">${chips('rv', [['all', 'すべての車両'], ...vs.map((v) => [v.id, v.name])], ui.recVehicle)}</div>`;
   const rows = recordRows(ui.recVehicle, ui.recType);
   html += rows.length ? `<div class="list">${rows.join('')}</div><div class="small muted" style="margin:10px 20px 0">記録をタップすると編集・削除できます。</div>` : `<div class="card empty">記録はまだありません。</div>`;
@@ -615,6 +649,7 @@ function pageVehicle(id) {
   $$('[data-all-oil]').forEach((b) => { b.onclick = () => { ui.recType = 'oil'; ui.recVehicle = b.dataset.allOil; location.hash = '#/records'; }; });
   $$('a[href="#oil-history"]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); const t = $('#oil-history'); if (t) t.scrollIntoView({ behavior: 'smooth' }); }; });
   $$('[data-start]').forEach((b) => { b.onclick = () => addStart(b.dataset.start); });
+  bindActions();
   bindStartDelete();
 }
 
@@ -624,7 +659,7 @@ function vehicleSummary(g) {
   const th = L.num(v.idleThresholdDays);
   const idleW = th && idle !== null && idle >= th && v.status !== 'restore';
   const o = L.oilStatus(g);
-  const series = L.fuelSeries(g.fuel);
+  const series = L.seriesFor(g);
   const avg = L.avgKmpl(series);
   const lastS = series[series.length - 1];
   const cur = L.currentOdo(g);
@@ -641,7 +676,7 @@ function vehicleSummary(g) {
   let html = `<div class="grid2">
     <div class="stat ${idleW ? 'w' : ''}"><span class="k">エンジン未始動</span><span class="v num">${idle === null ? '—' : idle}<small>日</small></span><span class="s">${th ? `目安 ${th}日` : '目安未設定'}${L.lastStartDate(g) ? `／最終 ${md(L.lastStartDate(g))}` : ''}</span></div>
     <a class="stat ${o.level === 'overdue' ? 'r' : o.level === 'soon' ? 'w' : ''}" href="#oil-history"><span class="k">次のオイル交換</span><span class="v num" ${o.level === 'overdue' ? 'style="font-size:19px"' : ''}>${oilV}</span><span class="s">${esc(oilS)}</span></a>
-    <div class="stat"><span class="k">平均燃費（直近5回）</span><span class="v num">${avg ? fmt1(avg) : '—'}<small> km/L</small></span><span class="s">${lastS ? `前回 ${fmt1(lastS.kmpl)} km/L` : '満タン給油2回で計算'}</span></div>
+    <div class="stat"><span class="k">平均燃費（直近5回）${L.distFactor(v) !== 1 ? `・距離×${L.distFactor(v)}` : ''}</span><span class="v num">${avg ? fmt1(avg) : '—'}<small> km/L</small></span><span class="s">${lastS ? `前回 ${fmt1(lastS.kmpl)} km/L` : '満タン給油2回で計算'}</span></div>
     <div class="stat"><span class="k">ODO（最新）</span><span class="v num">${cur === null ? '—' : fmt(cur)}<small> km</small></span><span class="s">${basisInfo ? `${basisInfo.date ? md(basisInfo.date) + ' ' : ''}${basisInfo.source}の記録` : ''}</span></div></div>
     ${o.known ? `<div class="small muted" style="margin:8px 20px 0;line-height:1.6">オイル交換までの残りは、前回の交換（${slash(o.last.date)}・${fmt(o.last.odo)} km）＋交換間隔から、最新ODO（給油・整備・オイル交換の記録のうち最大）を差し引いて計算しています。</div>` : ''}`;
   if (series.length) {
@@ -662,6 +697,12 @@ function vehicleSummary(g) {
       ${oils.length > 5 ? `<button class="link-btn" data-all-oil="${v.id}" style="margin:2px 12px 0">すべてのオイル交換を見る（${oils.length}件）</button>` : ''}`
     : `<div class="card empty" style="margin-top:0">オイル交換の記録はまだありません。<br>過去の交換も、日付とODOを入れて登録できます。</div>`;
   html += `<div class="actions" style="margin-top:8px"><a class="btn sub" href="#/oil?v=${v.id}" style="display:flex;align-items:center;justify-content:center">オイル交換を追加（過去の分も可）</a></div>`;
+  const acts = L.vehicleActions(v);
+  if (acts.length) {
+    html += `<div class="grid2">${acts.map((a) => { const st = L.actionStatus(g, a); const w = st.due && v.status !== 'restore';
+      return `<div class="stat ${w ? 'w' : ''}"><span class="k">${esc(a.name)}</span><span class="v num">${st.days === null ? '記録なし' : st.days === 0 ? '今日' : st.days + '<small>日前</small>'}</span><span class="s">${st.cycle ? `目安 ${st.cycle}日ごと` : '目安未設定'}${st.last ? `／最終 ${md(st.last)}` : ''}</span>
+        <button class="btn blue" style="height:40px;margin-top:8px;font-size:14px" data-vid="${v.id}" data-action="${esc(a.id)}">${esc(a.name)}を記録</button></div>`; }).join('')}</div>`;
+  }
   const ex = L.expiries(v);
   if (ex.length) html += `<div class="card" style="padding:0 14px">${ex.map((e) => `<div class="kv ${e.level !== 'later' ? 'w' : ''}"><span class="k">${e.label}</span><span class="v">${ymdJa(e.date)}${e.level !== 'later' ? `（${e.remDays < 0 ? -e.remDays + '日超過' : 'あと' + e.remDays + '日'}）` : ''}</span></div>`).join('')}</div>`;
   const items = scheduleItems(v.id, 'all').slice(0, 5);
@@ -688,13 +729,23 @@ function ledgerSections(v) {
     ['オイル類', oil],
     ['部品', [['オイルフィルター', v.oilFilterPart], ['プラグ', v.plugPart], ['バッテリー', v.batteryPart], ['タイヤ', v.tire]]],
     ['期限', [['車検', v.inspectionDate ? ymdJa(v.inspectionDate) : ''], ['自賠責', v.jibaisekiDate ? ymdJa(v.jibaisekiDate) : ''], ['任意保険', v.insuranceDate ? ymdJa(v.insuranceDate) : '']]],
-    ['管理の設定', [['放置の目安', v.idleThresholdDays ? `${v.idleThresholdDays}日` : ''], ['オイル交換の間隔', [v.oilIntervalKm ? `${fmt(v.oilIntervalKm)}km` : '', v.oilIntervalMonths ? `${v.oilIntervalMonths}ヶ月` : ''].filter(Boolean).join('／')]]],
+    ['管理の設定', [['放置の目安', v.idleThresholdDays ? `${v.idleThresholdDays}日` : ''], ['オイル交換の間隔', [v.oilIntervalKm ? `${fmt(v.oilIntervalKm)}km` : '', v.oilIntervalMonths ? `${v.oilIntervalMonths}ヶ月` : ''].filter(Boolean).join('／')],
+      ['燃費の距離補正', L.distFactor(v) !== 1 ? `×${L.distFactor(v)}（メーター距離に掛ける）` : 'なし'],
+      ...L.vehicleActions(v).map((a) => [`定期の操作：${a.name}`, a.cycleDays ? `${a.cycleDays}日ごと` : '目安未設定'])]],
   ];
 }
 function vehicleLedger(v) {
   return ledgerSections(v).map(([title, rows]) => `<div class="sec-title">${title}</div><div class="card" style="margin-top:0;padding:0 14px">${rows.map(([k, x]) =>
     `<div class="kv"><span class="k">${k}</span><span class="v">${x ? esc(x) : '<span class="muted">未入力</span>'}</span></div>`).join('')}</div>`).join('')
     + (v.memo ? `<div class="sec-title">メモ</div><div class="card pad" style="margin-top:0;white-space:pre-wrap;font-size:14px">${esc(v.memo)}</div>` : '');
+}
+
+// 定期の操作の入力行（名前・目安の日数・前回の実施日）
+function actionRow(a, last) {
+  return `<div class="act-row" data-act-id="${esc(a.id)}" style="border-bottom:1px solid var(--line2);padding:4px 0 8px">
+    <div class="row2" style="border-top:none">${field('名前（ボタンに表示）', 'actName', a.name, { placeholder: '例：4WD' })}${field('目安（何日ごと）', 'actCycle', a.cycleDays, { mode: 'numeric', unit: '日', cls: 'num', placeholder: '30' })}</div>
+    <div class="row2" style="border-top:none">${field('前回の実施日', 'actLast', last || '', { type: 'date' })}
+      <div class="field" style="border-top:none;justify-content:flex-end"><button type="button" class="link-btn danger" data-act-del style="align-self:flex-end">この操作を削除</button></div></div></div>`;
 }
 
 // ---------- 台帳の編集 ----------
@@ -746,12 +797,28 @@ function pageVehicleEdit(id) {
       ${field('前回のエンジン始動日', 'lastStart', rec ? (L.lastStartDate(index[rec.id]) || '') : '', { type: 'date', help: rec ? '新しい日付に変えると、その日の始動記録を追加します。' : '入れておくと、その日から放置日数を数えます。' })}
       ${field('放置の目安（この日数エンジンをかけないと知らせる）', 'idleThresholdDays', v.idleThresholdDays, { mode: 'numeric', unit: '日', cls: 'num' })}
       <div class="row2">${field('オイル交換の間隔（距離）', 'oilIntervalKm', v.oilIntervalKm, { mode: 'numeric', unit: 'km', cls: 'num' })}${field('（期間）', 'oilIntervalMonths', v.oilIntervalMonths, { mode: 'numeric', unit: 'ヶ月', cls: 'num' })}</div>
+      ${field('燃費の距離補正（タイヤ外径を変えた場合）', 'distanceFactor', v.distanceFactor, { mode: 'decimal', cls: 'num', placeholder: '例：1.05（空欄なら補正なし）', help: '実際の距離がメーターより5%多いなら 1.05。燃費の計算だけに使い、ODOやオイル交換の距離はメーターのままです。' })}
       ${field('一覧での並び順', 'order', v.order, { mode: 'numeric', cls: 'num', placeholder: '例：1（小さい順）' })}
+    </div>
+    <div class="sec-title"><span>定期の操作（ボタンで記録）</span><span class="hint">例：4WDに入れる</span></div>
+    <div class="form" style="margin-top:0" id="actRows">
+      ${L.vehicleActions(v).map((a) => actionRow(a, rec ? L.actionStatus(index[rec.id], a).last : null)).join('')}
+      <div class="field" id="actAddWrap" style="border-top:none"><button type="button" class="btn sub" id="actAdd" style="height:44px">＋ 操作を追加</button>
+        <span class="help">ホームの車両カードに、名前のボタンが付きます。目安の日数を過ぎると「要対応」に出ます。</span></div>
     </div>
     <div class="sec-title">メモ</div>
     <div class="form" style="margin-top:0"><label class="field" style="border-top:none"><span>メモ</span><textarea name="memo">${esc(v.memo)}</textarea></label></div>
     <div class="actions"><button class="btn" id="save">保存する</button>${rec ? '<button class="btn danger" id="del">この車両を削除</button>' : ''}</div>`;
   bindBack(rec ? `#/vehicle/${rec.id}` : '#/vehicles');
+  const bindActDel = () => $$('[data-act-del]').forEach((b) => { b.onclick = () => {
+    if (rec && !confirm('この操作を削除します。これまでの記録は「記録」画面に残ります。よろしいですか？')) return;
+    b.closest('.act-row').remove(); }; });
+  bindActDel();
+  $('#actAdd').onclick = () => {
+    $('#actAddWrap').insertAdjacentHTML('beforebegin', actionRow({ id: store.newId(), name: '', cycleDays: 30 }, null));
+    bindActDel();
+    const rows = $$('.act-row'); rows[rows.length - 1].querySelector('input').focus();
+  };
   const showCar = (k) => $$('[data-car]').forEach((el) => { el.style.display = k === 'bike' ? 'none' : ''; });
   bindPick('seg', 'kind', showCar);
   showCar(v.kind);
@@ -780,8 +847,28 @@ function pageVehicleEdit(id) {
     let addStart = false;
     if (ls && (!curStart || ls > curStart)) addStart = true;
     else if (ls && curStart && ls < curStart && !confirm(`記録済みの最終始動日（${slash(curStart)}）より前の日付です。始動日は変更せずに、ほかの項目だけ保存しますか？\n（始動日を戻したい場合は、「記録」画面で新しい始動記録を削除してください）`)) return;
+    // 定期の操作
+    const pendingActLogs = [];
+    doc.actions = [];
+    for (const row of $$('.act-row')) {
+      const name = row.querySelector('[name="actName"]').value.trim();
+      if (!name) continue;
+      const action = { id: row.dataset.actId, name, cycleDays: L.num(row.querySelector('[name="actCycle"]').value) };
+      doc.actions.push(action);
+      const d = row.querySelector('[name="actLast"]').value;
+      if (d) {
+        if (d > L.today()) return alert(`「${name}」の前回の実施日に、未来の日付は入れられません`);
+        pendingActLogs.push({ action, date: d });
+      }
+    }
+    doc.distanceFactor = L.num(val('distanceFactor'));
+    if (doc.distanceFactor !== null && (doc.distanceFactor < 0.8 || doc.distanceFactor > 1.3)) return alert('燃費の距離補正は 0.8〜1.3 の範囲で入れてください（例：1.05）');
     const saved = await store.put('vehicles', doc);
     if (addStart) await store.put('startLogs', { vehicleId: saved.id, date: ls, at: null, manual: true });
+    for (const r of pendingActLogs) {
+      const cur = rec ? L.actionStatus(index[rec.id], r.action).last : null;
+      if (!cur || r.date > cur) await store.put('actionLogs', { vehicleId: saved.id, actionId: r.action.id, name: r.action.name, date: r.date, at: null, manual: true });
+    }
     await loadAll();
     toast('台帳を保存しました');
     if (rec) goBack(`#/vehicle/${saved.id}`);
@@ -790,7 +877,7 @@ function pageVehicleEdit(id) {
   if (rec) $('#del').onclick = async () => {
     if (!confirm(`「${rec.name}」と、その車両のすべての記録・予定を削除します。元に戻せません。よろしいですか？`)) return;
     const g = index[rec.id];
-    for (const [col, key] of [['fuelLogs', 'fuel'], ['oilChanges', 'oil'], ['maintenanceLogs', 'maint'], ['schedules', 'schedules'], ['startLogs', 'starts']]) {
+    for (const [col, key] of [['fuelLogs', 'fuel'], ['oilChanges', 'oil'], ['maintenanceLogs', 'maint'], ['schedules', 'schedules'], ['startLogs', 'starts'], ['actionLogs', 'actions']]) {
       for (const d of g[key]) await store.remove(col, d.id);
     }
     await store.remove('vehicles', rec.id);
@@ -806,7 +893,7 @@ async function pageSettings() {
   const persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted().catch(() => false) : false;
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const last = localStorage.getItem('lastBackup');
-  const counts = `車両 ${all.vehicles.length}台／給油 ${all.fuelLogs.length}件／オイル交換 ${all.oilChanges.length}件／整備 ${all.maintenanceLogs.length}件／予定 ${all.schedules.length}件／始動 ${all.startLogs.length}件`;
+  const counts = `車両 ${all.vehicles.length}台／給油 ${all.fuelLogs.length}件／オイル交換 ${all.oilChanges.length}件／整備 ${all.maintenanceLogs.length}件／予定 ${all.schedules.length}件／始動 ${all.startLogs.length}件／操作 ${(all.actionLogs || []).length}件`;
   app.innerHTML = `${bar('設定')}
     <div class="sec-title">バックアップ</div>
     <div class="card pad" style="margin-top:0;font-size:14px;line-height:1.7">

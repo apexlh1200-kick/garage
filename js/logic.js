@@ -49,7 +49,7 @@ export function num(v) {
 export function buildIndex(all) {
   const by = {};
   for (const v of all.vehicles) {
-    by[v.id] = { vehicle: v, fuel: [], oil: [], maint: [], schedules: [], starts: [] };
+    by[v.id] = { vehicle: v, fuel: [], oil: [], maint: [], schedules: [], starts: [], actions: [] };
   }
   const push = (arr, key) => {
     for (const d of arr) if (by[d.vehicleId]) by[d.vehicleId][key].push(d);
@@ -59,6 +59,7 @@ export function buildIndex(all) {
   push(all.maintenanceLogs, 'maint');
   push(all.schedules, 'schedules');
   push(all.startLogs, 'starts');
+  push(all.actionLogs || [], 'actions');
   for (const id in by) {
     const g = by[id];
     const byDateOdo = (a, b) => (a.date || '').localeCompare(b.date || '') || ((num(a.odo) || 0) - (num(b.odo) || 0));
@@ -66,6 +67,7 @@ export function buildIndex(all) {
     g.oil.sort(byDateOdo);
     g.maint.sort(byDateOdo);
     g.starts.sort((a, b) => (a.at || '').localeCompare(b.at || ''));
+    g.actions.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.at || '').localeCompare(b.at || ''));
   }
   return by;
 }
@@ -93,8 +95,20 @@ export function currentOdo(g) {
   return l ? l.odo : null;
 }
 
+// 距離の補正係数（タイヤ外径を変えた車両用）。燃費の計算だけに使う。
+export function distFactor(v) {
+  const f = num(v && v.distanceFactor);
+  return f && f >= 0.8 && f <= 1.3 ? f : 1;
+}
+
+// 車両の燃費（補正係数込み）
+export function seriesFor(g) {
+  return fuelSeries(g.fuel, distFactor(g.vehicle));
+}
+
 // 満タン法の燃費。満タンでない給油は次の満タンでまとめて計算する。
-export function fuelSeries(fuelLogs) {
+// factor：メーター読みの距離に掛ける補正係数（例：1.05）
+export function fuelSeries(fuelLogs, factor = 1) {
   const logs = [...fuelLogs].sort((a, b) => (num(a.odo) || 0) - (num(b.odo) || 0) || (a.date || '').localeCompare(b.date || ''));
   const out = [];
   let lastFullOdo = null;
@@ -105,8 +119,9 @@ export function fuelSeries(fuelLogs) {
     acc += liters || 0;
     if (l.full) {
       if (lastFullOdo !== null && odo > lastFullOdo && acc > 0) {
-        const km = odo - lastFullOdo;
-        out.push({ id: l.id, date: l.date, odo, km, liters: acc, kmpl: km / acc });
+        const meterKm = odo - lastFullOdo;
+        const km = meterKm * factor;
+        out.push({ id: l.id, date: l.date, odo, meterKm, km, liters: acc, kmpl: km / acc });
       }
       lastFullOdo = odo;
       acc = 0;
@@ -186,6 +201,19 @@ export function scheduleStatus(s, g, t = today()) {
   return { nextOdo, nextDate, remKm, remDays, level: level(remKm, remDays) };
 }
 
+// 定期の操作（例：4WDに入れる）。台帳の actions：[{ id, name, cycleDays }]
+export function vehicleActions(v) {
+  return Array.isArray(v.actions) ? v.actions.filter((a) => a && a.id && a.name) : [];
+}
+export function actionStatus(g, action, t = today()) {
+  const logs = g.actions.filter((l) => l.actionId === action.id);
+  const last = logs.length ? logs[logs.length - 1].date : null;
+  const days = last ? daysBetween(last, t) : null;
+  const cycle = num(action.cycleDays);
+  const due = cycle && days !== null && days >= cycle;
+  return { last, days, cycle, due, count: logs.length };
+}
+
 export function expiries(v, t = today()) {
   const items = [
     ['車検', v.inspectionDate, INSPECTION_DAYS],
@@ -226,7 +254,13 @@ export function alerts(index, t = today()) {
         out.push({ vehicleId: id, name: v.name, text: `${e.label}の期限`, value: e.remDays < 0 ? `${-e.remDays}日超過` : `あと${e.remDays}日`, level: e.level, sort: 3 });
       }
     }
-    const drop = fuelDrop(fuelSeries(g.fuel));
+    for (const a of vehicleActions(v)) {
+      const st = actionStatus(g, a, t);
+      if (v.status !== 'restore' && st.due) {
+        out.push({ vehicleId: id, name: v.name, text: a.name, value: `${st.days}日（目安${st.cycle}日）`, level: 'overdue', sort: 0.5 });
+      }
+    }
+    const drop = fuelDrop(seriesFor(g));
     if (drop) {
       out.push({ vehicleId: id, name: v.name, text: '燃費が低下', value: `平均より${drop.pct}%低い`, level: 'soon', sort: 4 });
     }
